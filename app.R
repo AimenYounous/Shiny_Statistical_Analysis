@@ -18,7 +18,12 @@ library(shiny)
 library(readxl)
 library(DT)
 library(ggplot2)
+<<<<<<< HEAD
 library(dplyr)
+=======
+library(httr2)
+source("ai_consultant.R", encoding = "UTF-8")
+>>>>>>> e1e67a59ae158d772e847973e275875648eb6222
 
 # 2. Fonctions utilitaires ------------------------------------
 
@@ -204,6 +209,7 @@ ui <- fluidPage(
           uiOutput("choix_feuille")
         )
       ),
+<<<<<<< HEAD
       
       checkboxInput(
         "entetes",
@@ -363,6 +369,31 @@ ui <- fluidPage(
         p("Téléchargez le résumé statistique."),
         downloadButton("export_resume", "Exporter le résumé", class = "btn-primary")
       )
+=======
+      plotOutput("regression_plot", height = "380px")
+    )
+  ),
+  
+  # ------------------------- 6. CONSULTANT IA -------------------------
+  tabPanel(
+    "Consultant IA",
+    ai_consultant_ui("ai")
+  ),
+  
+  
+  # ------------------------- 7. EXPORTATION -------------------------
+  tabPanel(
+    "Exportation",
+    fluidPage(
+      h2("Exporter les resultats", class = "page-title"),
+      p("Telechargez les donnees actuellement utilisees dans l'application."),
+      downloadButton("download_csv", "Telecharger les donnees (CSV)",
+                     class = "btn-primary"),
+      br(), br(),
+      p("Vous pouvez egalement exporter le graphique actuellement affiche."),
+      downloadButton("download_plot", "Telecharger le graphique (PNG)",
+                     class = "btn-primary")
+>>>>>>> e1e67a59ae158d772e847973e275875648eb6222
     )
   )
 )
@@ -431,9 +462,221 @@ server <- function(input, output, session) {
       NULL
     })
     
+<<<<<<< HEAD
     if (!is.null(resultat)) {
       resultat <- as.data.frame(resultat)
       donnees(resultat)
+=======
+    if (!is.null(loaded)) {
+      loaded <- as.data.frame(loaded, check.names = TRUE)
+      if (ncol(loaded) == 0) {
+        showNotification("Le fichier ne contient aucune colonne.",
+                         type = "error")
+      } else {
+        names(loaded) <- make.unique(names(loaded))
+        loaded <- convert_numeric_columns(loaded)
+        rv$data <- loaded
+        rv$source <- input$file$name
+        showNotification("Fichier importe avec succes.",
+                         type = "message")
+      }
+    }
+  }, ignoreInit = TRUE)
+  
+  # Retour aux donnees de demonstration.
+  observeEvent(input$reset_demo, {
+    rv$data <- make_demo_data()
+    rv$source <- "Donnees de demonstration"
+    showNotification("Les donnees de demonstration sont rechargees.")
+  })
+  
+  # Reactive : donnees courantes.
+  data_current <- reactive({
+    req(rv$data)
+    as.data.frame(rv$data)
+  })
+  
+  # Colonnes numeriques et qualitatives, recalculees a chaque import.
+  numeric_cols <- reactive({
+    d <- data_current()
+    names(d)[vapply(d, is.numeric, logical(1))]
+  })
+  
+  categorical_cols <- reactive({
+    d <- data_current()
+    names(d)[vapply(d, function(x) {
+      is.character(x) || is.factor(x) || is.logical(x)
+    }, logical(1))]
+  })
+  
+  # Module Consultant IA (utilise les donnees courantes de l'application)
+  ai_consultant_server("ai", data = data_current, source_name = reactive(rv$source))
+  
+  # ---------------- DASHBOARD ----------------
+  
+  output$card_rows <- renderUI({
+    d <- data_current()
+    div(class = "stat-card",
+        div(class = "stat-label", "Nombre de lignes"),
+        div(class = "stat-number", format(nrow(d), big.mark = " ")))
+  })
+  
+  output$card_cols <- renderUI({
+    d <- data_current()
+    div(class = "stat-card",
+        div(class = "stat-label", "Nombre de colonnes"),
+        div(class = "stat-number", ncol(d)))
+  })
+  
+  output$card_numeric <- renderUI({
+    div(class = "stat-card",
+        div(class = "stat-label", "Variables numeriques"),
+        div(class = "stat-number", length(numeric_cols())))
+  })
+  
+  output$card_missing <- renderUI({
+    d <- data_current()
+    missing <- sum(is.na(d))
+    div(class = "stat-card",
+        div(class = "stat-label", "Valeurs manquantes"),
+        div(class = "stat-number", format(missing, big.mark = " ")))
+  })
+  
+  output$dashboard_preview <- renderDT({
+    datatable(head(data_current(), 8), options = list(
+      scrollX = TRUE, pageLength = 5, dom = "tip"
+    ), rownames = FALSE)
+  })
+  
+  output$type_plot <- renderPlot({
+    d <- data_current()
+    types <- vapply(d, function(x) {
+      if (is.numeric(x)) "Numerique" else "Qualitative / autre"
+    }, character(1))
+    counts <- as.data.frame(table(types))
+    ggplot(counts, aes(x = types, y = Freq, fill = types)) +
+      geom_col(width = 0.6, show.legend = FALSE) +
+      geom_text(aes(label = Freq), vjust = -0.4, size = 5) +
+      labs(x = NULL, y = "Nombre de colonnes") +
+      theme_minimal(base_size = 13)
+  })
+  
+  output$data_source <- renderText({
+    paste("Fichier utilise :", rv$source,
+          "\nDimensions :", nrow(data_current()), "lignes x",
+          ncol(data_current()), "colonnes")
+  })
+  
+  # ---------------- EXPLORATION ----------------
+  
+  output$data_table <- renderDT({
+    datatable(data_current(), filter = "top",
+              options = list(pageLength = 10, scrollX = TRUE),
+              rownames = FALSE)
+  })
+  
+  output$structure_text <- renderPrint({
+    str(data_current())
+  })
+  
+  output$summary_table <- renderDT({
+    d <- data_current()
+    info <- data.frame(
+      Variable = names(d),
+      Type = vapply(d, function(x) paste(class(x), collapse = "/"),
+                    character(1)),
+      Valeurs_manquantes = vapply(d, function(x) sum(is.na(x)), integer(1)),
+      Valeurs_distinctes = vapply(d, function(x) length(unique(x[!is.na(x)])),
+                                  integer(1)),
+      row.names = NULL
+    )
+    datatable(info, options = list(dom = "tip", pageLength = 10),
+              rownames = FALSE)
+  })
+  
+  # ---------------- ANALYSE STATISTIQUE ----------------
+  
+  output$numeric_select_ui <- renderUI({
+    cols <- numeric_cols()
+    if (!length(cols)) {
+      return(helpText("Aucune variable numerique disponible dans ce fichier."))
+    }
+    selectInput("stat_var", "Variable numerique", choices = cols,
+                selected = cols[1])
+  })
+  
+  output$descriptive_table <- renderDT({
+    req(input$stat_var)
+    d <- data_current()
+    req(input$stat_var %in% names(d))
+    x <- safe_numeric(d[[input$stat_var]])
+    validate(need(length(x) > 0, "Cette variable ne contient aucune valeur numerique exploitable."))
+    
+    result <- data.frame(
+      Indicateur = c("Nombre de valeurs", "Moyenne", "Mediane",
+                     "Ecart-type", "Minimum", "Maximum",
+                     "Premier quartile", "Troisieme quartile"),
+      Valeur = c(length(x), mean(x), median(x), sd(x),
+                 min(x), max(x), unname(quantile(x, 0.25)),
+                 unname(quantile(x, 0.75)))
+    )
+    datatable(result, options = list(dom = "t"), rownames = FALSE)
+  })
+  
+  output$categorical_select_ui <- renderUI({
+    cols <- categorical_cols()
+    if (!length(cols)) {
+      return(helpText("Aucune variable qualitative disponible."))
+    }
+    selectInput("cat_var", "Variable qualitative", choices = cols,
+                selected = cols[1])
+  })
+  
+  output$frequency_table <- renderDT({
+    req(input$cat_var)
+    d <- data_current()
+    req(input$cat_var %in% names(d))
+    values <- as.character(d[[input$cat_var]])
+    values[is.na(values)] <- "(Manquant)"
+    freq <- as.data.frame(sort(table(values), decreasing = TRUE))
+    names(freq) <- c("Modalite", "Effectif")
+    freq$Pourcentage <- round(100 * freq$Effectif / sum(freq$Effectif), 2)
+    datatable(freq, options = list(pageLength = 10), rownames = FALSE)
+  })
+  
+  # ---------------- VISUALISATION ----------------
+  
+  output$x_select_ui <- renderUI({
+    d <- data_current()
+    selectInput("x_var", "Variable X", choices = names(d),
+                selected = names(d)[1])
+  })
+  
+  output$y_select_ui <- renderUI({
+    d <- data_current()
+    nums <- numeric_cols()
+    choices <- c("Aucune" = "", nums)
+    selectInput("y_var", "Variable Y (si necessaire)", choices = choices,
+                selected = if (length(nums)) nums[1] else "")
+  })
+  
+  output$main_plot <- renderPlot({
+    d <- data_current()
+    req(input$x_var)
+    validate(need(input$x_var %in% names(d), "Selectionnez une variable X."))
+    
+    x <- input$x_var
+    y <- input$y_var
+    type <- input$chart_type
+    
+    if (type == "hist") {
+      validate(need(is.numeric(d[[x]]),
+                    "Pour un histogramme, choisissez une variable numerique en X."))
+      ggplot(d, aes(x = .data[[x]])) +
+        geom_histogram(bins = 30, fill = "#2878bd", color = "white") +
+        labs(x = x, y = "Effectif", title = paste("Distribution de", x)) +
+        theme_minimal(base_size = 13)
+>>>>>>> e1e67a59ae158d772e847973e275875648eb6222
       
       showNotification(
         "Données importées avec succès.",
