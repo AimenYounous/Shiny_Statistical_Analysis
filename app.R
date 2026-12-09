@@ -1,377 +1,288 @@
-
 # ============================================================
-# DATALAB PRO - Application d'analyse statistique avec Shiny
-# Importation, exploration, statistiques, visualisation et export
+# APPLICATION SHINY : EXPLORATION ET ANALYSE DE DONNEES
+# Version generique : fonctionne avec des fichiers CSV et Excel
+# Packages necessaires : shiny, readxl, DT, ggplot2
+# Installation (une seule fois) :
+# install.packages(c("shiny", "readxl", "DT", "ggplot2"))
 # ============================================================
-
-# 1. Packages ------------------------------------------------
-
-packages <- c("shiny", "readxl", "DT", "ggplot2", "dplyr")
-
-for (p in packages) {
-  if (!requireNamespace(p, quietly = TRUE)) {
-    install.packages(p)
-  }
-}
 
 library(shiny)
 library(readxl)
 library(DT)
 library(ggplot2)
-<<<<<<< HEAD
-library(dplyr)
-=======
 library(httr2)
 source("ai_consultant.R", encoding = "UTF-8")
->>>>>>> e1e67a59ae158d772e847973e275875648eb6222
+source("data_quality.R", encoding = "UTF-8")
+source("predictive_intelligence.R", encoding = "UTF-8")
+source("data_visualisation.R", encoding = "UTF-8")
 
-# 2. Fonctions utilitaires ------------------------------------
+# ------------------------- FONCTIONS UTILES -------------------------
 
-calculer_type <- function(x) {
-  if (is.numeric(x)) {
-    return("Numerique")
-  }
-  if (inherits(x, "Date")) {
-    return("Date")
-  }
-  return("Categorielle")
+# Convertit les colonnes de type texte en numerique lorsqu'elles
+# contiennent presque uniquement des nombres.
+convert_numeric_columns <- function(data) {
+  data[] <- lapply(data, function(col) {
+    if (is.character(col)) {
+      cleaned <- trimws(col)
+      cleaned[cleaned == ""] <- NA
+      candidate <- suppressWarnings(as.numeric(gsub(",", ".", cleaned, fixed = TRUE)))
+      valid_original <- sum(!is.na(cleaned))
+      valid_numeric <- sum(!is.na(candidate))
+      if (valid_original > 0 && valid_numeric / valid_original >= 0.90) {
+        return(candidate)
+      }
+    }
+    col
+  })
+  data
 }
 
-resumer_variable <- function(x, nom) {
-  type <- calculer_type(x)
-  
-  if (type == "Numerique") {
-    return(data.frame(
-      Variable = nom,
-      Type = type,
-      Valeurs = sum(!is.na(x)),
-      Manquantes = sum(is.na(x)),
-      Moyenne = round(mean(x, na.rm = TRUE), 3),
-      Mediane = round(median(x, na.rm = TRUE), 3),
-      Minimum = suppressWarnings(min(x, na.rm = TRUE)),
-      Maximum = suppressWarnings(max(x, na.rm = TRUE))
-    ))
-  }
-  
-  data.frame(
-    Variable = nom,
-    Type = type,
-    Valeurs = sum(!is.na(x)),
-    Manquantes = sum(is.na(x)),
-    Moyenne = NA,
-    Mediane = NA,
-    Minimum = NA,
-    Maximum = NA
-  )
+# Donnees de demonstration utilisees avant le chargement d'un fichier.
+
+
+# Evite les erreurs sur les colonnes vides ou sans valeurs numeriques.
+safe_numeric <- function(x) {
+  x <- suppressWarnings(as.numeric(x))
+  x[is.finite(x)]
 }
 
-# 3. Interface utilisateur ------------------------------------
+# ------------------------- INTERFACE UTILISATEUR -------------------------
 
-ui <- fluidPage(
-  tags$head(
-    tags$title("DataLab Pro"),
+ui <- navbarPage(
+  title = "DataLab | Analyse de donnees",
+  id = "main_nav",
+  collapsible = TRUE,
+  
+  header = tags$head(
     tags$style(HTML("
-      body {
-        background: #f4f6fa;
-        color: #202938;
-        font-family: 'Segoe UI', sans-serif;
+      body { background-color: #f4f7fb; color: #243247; }
+      .navbar { background-color: #142b4a !important; border: 0; }
+      .navbar-default .navbar-brand, .navbar-default .navbar-nav>li>a {
+        color: white !important; font-weight: 600;
       }
-      .navbar {
-        background: #17243a !important;
-        border: none;
-        border-radius: 0;
+      .navbar-default .navbar-nav>.active>a,
+      .navbar-default .navbar-nav>.active>a:hover {
+        background-color: #2463a6 !important; color: white !important;
       }
-      .navbar-default .navbar-brand,
-      .navbar-default .navbar-nav > li > a {
-        color: white !important;
-        font-weight: 600;
+      .container-fluid { padding-left: 25px; padding-right: 25px; }
+      .page-title { color: #17365d; font-weight: 700; margin: 22px 0; }
+      .panel, .well, .stat-card {
+        border: 0; border-radius: 12px;
+        box-shadow: 0 3px 14px rgba(25, 50, 80, .08);
       }
-      .navbar-default .navbar-nav > .active > a {
-        background: #29466d !important;
-        color: white !important;
-      }
-      .main-title {
-        font-size: 28px;
+      .panel-heading { border-radius: 12px 12px 0 0 !important;
+        background: #eaf1f9 !important; color: #17365d !important;
         font-weight: 700;
-        color: #17243a;
-        margin-bottom: 8px;
       }
-      .subtitle {
-        color: #64748b;
-        margin-bottom: 25px;
-      }
-      .panel {
-        border: none;
-        border-radius: 12px;
-        box-shadow: 0 3px 14px rgba(20,40,70,0.07);
-        padding: 12px;
-      }
-      .stat-card {
-        background: white;
-        border-radius: 12px;
-        padding: 20px;
-        margin-bottom: 15px;
-        box-shadow: 0 3px 14px rgba(20,40,70,0.07);
-        min-height: 110px;
-      }
-      .stat-number {
-        font-size: 27px;
-        font-weight: 700;
-        color: #2563eb;
-      }
-      .stat-label {
-        color: #64748b;
-        font-size: 14px;
-      }
-      .btn-primary {
-        background: #2563eb;
-        border: none;
-      }
-      .section-title {
-        font-size: 20px;
-        font-weight: 700;
-        margin-bottom: 15px;
-        color: #17243a;
-      }
+      .stat-card { background: white; padding: 20px; margin-bottom: 15px;
+        border-left: 5px solid #2878bd; min-height: 105px; }
+      .stat-label { color: #65758b; font-size: 13px; }
+      .stat-number { color: #17365d; font-size: 27px; font-weight: 700; }
+      .btn-primary { background: #2463a6; border-color: #2463a6; }
+      .help-text { color: #65758b; font-size: 12px; }
+      .dataTables_wrapper { background: white; padding: 12px; border-radius: 10px; }
     "))
   ),
   
-  navbarPage(
-    title = "DataLab Pro",
-    id = "navigation",
-    collapsible = TRUE,
-    
-    # PAGE 1 : ACCUEIL
-    tabPanel(
-      "Accueil",
-      br(),
-      div(class = "main-title", "Application d'analyse statistique"),
-      div(
-        class = "subtitle",
-        "Importez vos données, explorez-les et réalisez vos analyses."
-      ),
-      
+  # ------------------------- 1. DASHBOARD -------------------------
+  tabPanel(
+    "Dashboard",
+    fluidPage(
+      h2("Tableau de bord", class = "page-title"),
+      p("Vue generale du jeu de donnees charge dans l'application."),
       fluidRow(
-        column(
-          4,
-          div(
-            class = "stat-card",
-            div(class = "stat-number", "01"),
-            div(class = "stat-label", "Importer un fichier CSV ou Excel")
-          )
-        ),
-        column(
-          4,
-          div(
-            class = "stat-card",
-            div(class = "stat-number", "02"),
-            div(class = "stat-label", "Explorer et comprendre les données")
-          )
-        ),
-        column(
-          4,
-          div(
-            class = "stat-card",
-            div(class = "stat-number", "03"),
-            div(class = "stat-label", "Analyser et visualiser les résultats")
-          )
-        )
+        column(3, uiOutput("card_rows")),
+        column(3, uiOutput("card_cols")),
+        column(3, uiOutput("card_numeric")),
+        column(3, uiOutput("card_missing"))
       ),
-      
-      div(
-        class = "panel",
-        h3("Bienvenue dans DataLab Pro"),
-        p(
-          "Cette application permet de travailler avec différents jeux de données ",
-          "sans imposer de fichier prédéfini."
-        ),
-        p("Commencez par importer un fichier dans la page Importation.")
+      fluidRow(
+        column(7, wellPanel(
+          h4("Apercu des donnees"),
+          DTOutput("dashboard_preview")
+        )),
+        column(5, wellPanel(
+          h4("Types des variables"),
+          plotOutput("type_plot", height = "300px")
+        ))
+      ),
+      wellPanel(
+        h4("Source des donnees"),
+        verbatimTextOutput("data_source")
       )
-    ),
+    )
+  ),
+  
+  # ------------------------- 2. EXPLORATION -------------------------
+  tabPanel(
+    "Exploration",
+    fluidPage(
+      h2("Exploration des donnees", class = "page-title"),
+      fluidRow(
+        column(4,
+               fileInput("file", "Importer un fichier CSV ou Excel",
+                         accept = c(".csv", ".xlsx", ".xls")),
+               selectInput("sheet", "Feuille Excel", choices = NULL),
+               checkboxInput("header", "La premiere ligne contient les noms des colonnes", TRUE),
+               actionButton("reset_demo", "Recharger les donnees de demonstration",
+                            class = "btn-default"),
+               helpText("Formats acceptes : CSV, XLSX et XLS.")
+        ),
+        column(8,
+               h4("Apercu complet"),
+               DTOutput("data_table")
+        )
+      ),
+      hr(),
+      h4("Structure et resume des variables"),
+      verbatimTextOutput("structure_text"),
+      DTOutput("summary_table")
+    )
+  ),
+  
+  # ---------------- PREDICTIVE INTELLIGENCE ----------------
+  tabPanel(
+    "Predictive Intelligence",
     
-    # PAGE 2 : IMPORTATION
-    tabPanel(
-      "Importation",
-      br(),
-      h3(class = "section-title", "Importer vos données"),
+    fluidPage(
+      
+      h2("Predictive Intelligence", class = "page-title"),
+      
+      p("Realisez des previsions a partir de vos donnees historiques."),
       
       fluidRow(
+        
         column(
-          6,
-          fileInput(
-            "fichier",
-            "Choisir un fichier CSV ou Excel",
-            accept = c(".csv", ".xlsx", ".xls")
+          3,
+          
+          selectInput(
+            "forecast_time",
+            "Time Column",
+            choices = NULL
+          ),
+          
+          selectInput(
+            "forecast_target",
+            "Target Column",
+            choices = NULL
+          ),
+          
+          numericInput(
+            "forecast_horizon",
+            "Nombre de periodes a prevoir",
+            value = 3,
+            min = 1,
+            max = 100
+          ),
+          
+          actionButton(
+            "run_forecast",
+            "Generer les previsions",
+            class = "btn-primary"
           )
         ),
+        
         column(
-          6,
-          uiOutput("choix_feuille")
-        )
-      ),
-<<<<<<< HEAD
-      
-      checkboxInput(
-        "entetes",
-        "La première ligne contient les noms des colonnes",
-        TRUE
-      ),
-      
-      radioButtons(
-        "separateur",
-        "Séparateur CSV",
-        choices = c(
-          "Virgule" = ",",
-          "Point-virgule" = ";",
-          "Tabulation" = "\t"
-        ),
-        selected = ";",
-        inline = TRUE
-      ),
-      
-      actionButton(
-        "charger",
-        "Charger les données",
-        class = "btn-primary"
-      ),
-      
-      br(),
-      br(),
-      uiOutput("etat_import")
-    ),
-    
-    # PAGE 3 : DASHBOARD
-    tabPanel(
-      "Dashboard",
-      br(),
-      h3(class = "section-title", "Vue générale"),
-      
-      fluidRow(
-        column(3, div(class = "stat-card",
-                      div(class = "stat-label", "Lignes"),
-                      div(class = "stat-number", textOutput("nb_lignes")))),
-        column(3, div(class = "stat-card",
-                      div(class = "stat-label", "Colonnes"),
-                      div(class = "stat-number", textOutput("nb_colonnes")))),
-        column(3, div(class = "stat-card",
-                      div(class = "stat-label", "Valeurs manquantes"),
-                      div(class = "stat-number", textOutput("nb_manquantes")))),
-        column(3, div(class = "stat-card",
-                      div(class = "stat-label", "Mémoire approximative"),
-                      div(class = "stat-number", textOutput("taille_donnees")))
+          9,
+          
+          wellPanel(
+            h4("Graphique des previsions"),
+            plotOutput("forecast_plot", height = "400px")
+          )
         )
       ),
       
-      div(class = "panel",
-          h4("Aperçu des données"),
-          DTOutput("dashboard_table"))
-    ),
-    
-    # PAGE 4 : EXPLORATION
-    tabPanel(
-      "Exploration",
-      br(),
-      h3(class = "section-title", "Exploration des données"),
-      div(class = "panel",
-          h4("Structure du dataset"),
-          verbatimTextOutput("structure")),
-      br(),
-      div(class = "panel",
-          h4("Résumé statistique"),
-          DTOutput("resume")),
-      br(),
-      div(class = "panel",
-          h4("Données complètes"),
-          DTOutput("table_complete"))
-    ),
-    
-    # PAGE 5 : STATISTIQUES
-    tabPanel(
-      "Statistiques",
-      br(),
-      h3(class = "section-title", "Analyse statistique"),
+      hr(),
       
-      selectInput("variable_stats", "Variable numérique", choices = NULL),
+      h4("Resultats des previsions"),
       
-      fluidRow(
-        column(3, div(class = "stat-card",
-                      div(class = "stat-label", "Moyenne"),
-                      div(class = "stat-number", textOutput("moyenne")))),
-        column(3, div(class = "stat-card",
-                      div(class = "stat-label", "Médiane"),
-                      div(class = "stat-number", textOutput("mediane")))),
-        column(3, div(class = "stat-card",
-                      div(class = "stat-label", "Écart-type"),
-                      div(class = "stat-number", textOutput("ecart_type")))),
-        column(3, div(class = "stat-card",
-                      div(class = "stat-label", "Variance"),
-                      div(class = "stat-number", textOutput("variance")))
-        )
+      DTOutput("forecast_table"),
+      
+      hr(),
+      
+      h4("Evaluation du modele"),
+      
+      verbatimTextOutput("forecast_metrics"),
+      
+      wellPanel(
+        h4("Interpretation"),
+        uiOutput("forecast_explanation")
       ),
       
-      div(class = "panel",
-          h4("Distribution statistique"),
-          plotOutput("histogramme", height = "350px"))
-    ),
-    
-    # PAGE 6 : VISUALISATIONS
-    tabPanel(
-      "Visualisations",
-      br(),
-      h3(class = "section-title", "Créer des graphiques"),
-      
-      selectInput("variable_graph", "Variable à visualiser", choices = NULL),
-      
-      radioButtons(
-        "type_graph",
-        "Type de graphique",
-        choices = c(
-          "Histogramme" = "hist",
-          "Diagramme en barres" = "bar",
-          "Boîte à moustaches" = "box"
-        ),
-        inline = TRUE
-      ),
-      
-      div(class = "panel",
-          plotOutput("graphique", height = "450px"))
-    ),
-    
-    # PAGE 7 : RELATIONS
-    tabPanel(
-      "Relations",
-      br(),
-      h3(class = "section-title", "Étudier les relations"),
-      
-      selectInput("var_x", "Variable X", choices = NULL),
-      selectInput("var_y", "Variable Y", choices = NULL),
-      
-      div(class = "panel",
-          h4("Nuage de points"),
-          plotOutput("relation", height = "420px")),
-      div(class = "panel",
-          h4("Corrélation de Pearson"),
-          verbatimTextOutput("correlation"))
-    ),
-    
-    # PAGE 8 : EXPORTATION
-    tabPanel(
-      "Exportation",
-      br(),
-      h3(class = "section-title", "Exporter les résultats"),
-      
-      div(
-        class = "panel",
-        p("Téléchargez les données importées au format CSV."),
-        downloadButton("export_csv", "Exporter CSV", class = "btn-primary"),
-        br(),
-        br(),
-        p("Téléchargez le résumé statistique."),
-        downloadButton("export_resume", "Exporter le résumé", class = "btn-primary")
+      helpText(
+        "Les previsions sont des estimations basees sur une tendance lineaire. Elles ne garantissent pas les valeurs futures."
       )
-=======
+    )
+  ),
+  
+  # ------------------------- 3. ANALYSE STATISTIQUE -------------------------
+  tabPanel(
+    "Analyse statistique",
+    fluidPage(
+      h2("Analyse statistique descriptive", class = "page-title"),
+      p("Choisissez une variable numerique pour calculer ses indicateurs."),
+      fluidRow(
+        column(4, uiOutput("numeric_select_ui")),
+        column(8, DTOutput("descriptive_table"))
+      ),
+      hr(),
+      h4("Frequences des variables qualitatives"),
+      fluidRow(
+        column(4, uiOutput("categorical_select_ui")),
+        column(8, DTOutput("frequency_table"))
+      )
+    )
+  ),
+  
+  # ------------------------- 4. VISUALISATION -------------------------
+  tabPanel(
+    "Visualisation",
+    fluidPage(
+      h2("Visualisation des donnees", class = "page-title"),
+      fluidRow(
+        column(3,
+               selectInput("chart_type", "Type de graphique",
+                           choices = c("Histogramme" = "hist",
+                                       "Diagramme en barres" = "bar",
+                                       "Nuage de points" = "scatter",
+                                       "Boite a moustaches" = "box",
+                                       "Courbe" = "line")),
+               uiOutput("x_select_ui"),
+               uiOutput("y_select_ui")
+        ),
+        column(9,
+               wellPanel(plotOutput("main_plot", height = "480px"))
+        )
+      )
+    )
+  ),
+  
+  # ------------------------- 5. ANALYSE AVANCEE -------------------------
+  tabPanel(
+    "Analyse avancee",
+    fluidPage(
+      h2("Correlation et regression", class = "page-title"),
+      h4("Matrice de correlation"),
+      p("La correlation est calculee uniquement entre les variables numeriques."),
+      DTOutput("correlation_table"),
+      hr(),
+      h4("Regression lineaire simple"),
+      fluidRow(
+        column(3, uiOutput("reg_x_ui")),
+        column(3, uiOutput("reg_y_ui")),
+        column(6, wellPanel(
+          h5("Resultat du modele"),
+          verbatimTextOutput("regression_text")
+        ))
+      ),
       plotOutput("regression_plot", height = "380px")
     )
+  ),
+  # ------------------------- 7. Advanced visualisation -------------------------
+  
+  tabPanel(
+    title = "Data Visualisation",
+    data_visualisation_ui("visualisation")
   ),
   
   # ------------------------- 6. CONSULTANT IA -------------------------
@@ -381,6 +292,40 @@ ui <- fluidPage(
   ),
   
   
+  # ------------------------- 7. QUALITE DES DONNEES -------------------------
+  tabPanel(
+    "Data Quality",
+    fluidPage(
+      
+      h2("Automatic Data Quality", class = "page-title"),
+      
+      p("Analyse automatique de la qualite de vos donnees."),
+      
+      fluidRow(
+        column(
+          4,
+          uiOutput("quality_score_card")
+        ),
+        
+        column(
+          8,
+          wellPanel(
+            h4("Problemes detectes"),
+            DTOutput("quality_issues")
+          )
+        )
+      ),
+      
+      wellPanel(
+        h4("Recommandations de nettoyage"),
+        uiOutput("quality_recommendations"),
+        
+        helpText(
+          "Les donnees originales ne sont pas modifiees automatiquement."
+        )
+      )
+    )
+  ),
   # ------------------------- 7. EXPORTATION -------------------------
   tabPanel(
     "Exportation",
@@ -392,81 +337,364 @@ ui <- fluidPage(
       br(), br(),
       p("Vous pouvez egalement exporter le graphique actuellement affiche."),
       downloadButton("download_plot", "Telecharger le graphique (PNG)",
-                     class = "btn-primary")
->>>>>>> e1e67a59ae158d772e847973e275875648eb6222
+                     class = "btn-primary"),
+      br(), br(),
+      p("Generez un rapport professionnel contenant un resume,",
+        "la qualite des donnees, un tableau descriptif et un graphique."),
+      downloadButton(
+        "download_pdf",
+        "Telecharger le rapport professionnel (PDF)",
+        class = "btn-success"
+      )
     )
   )
 )
 
-# 4. Serveur ---------------------------------------------------
+# ------------------------- SERVEUR -------------------------
 
 server <- function(input, output, session) {
   
-  # Stockage des données importées
-  donnees <- reactiveVal(NULL)
+  # Les donnees de demonstration sont disponibles au demarrage.
+  rv <- reactiveValues(
+    source = "Donnees de demonstration",
+    excel_sheets = character(0)
+  )
   
-  # Lecture des feuilles Excel
-  output$choix_feuille <- renderUI({
-    req(input$fichier)
+  # Met a jour la liste des feuilles lorsqu'un fichier Excel est importe.
+  observeEvent(input$file, {
+    req(input$file)
+    ext <- tolower(tools::file_ext(input$file$name))
     
-    extension <- tools::file_ext(input$fichier$name)
-    
-    if (tolower(extension) %in% c("xlsx", "xls")) {
-      feuilles <- tryCatch(
-        readxl::excel_sheets(input$fichier$datapath),
-        error = function(e) character(0)
-      )
-      
-      if (length(feuilles) > 0) {
-        selectInput("feuille", "Feuille Excel", choices = feuilles)
-      } else {
-        helpText("Impossible de lire les feuilles du fichier.")
-      }
+    if (ext %in% c("xlsx", "xls")) {
+      sheets <- tryCatch(excel_sheets(input$file$datapath),
+                         error = function(e) character(0))
+      rv$excel_sheets <- sheets
+      updateSelectInput(session, "sheet",
+                        choices = sheets,
+                        selected = if (length(sheets)) sheets[1] else NULL)
     } else {
-      helpText("Fichier CSV sélectionné.")
+      rv$excel_sheets <- character(0)
+      updateSelectInput(session, "sheet", choices = character(0))
     }
-  })
+  }, ignoreInit = TRUE)
   
-  # Chargement du fichier
-  observeEvent(input$charger, {
-    req(input$fichier)
+  # ---------------- RAPPORT PROFESSIONNEL PDF ----------------
+  
+  output$download_pdf <- downloadHandler(
     
-    extension <- tolower(tools::file_ext(input$fichier$name))
+    filename = function() {
+      paste0("rapport_datalab_", Sys.Date(), ".pdf")
+    },
     
-    resultat <- tryCatch({
+    content = function(file) {
       
-      if (extension == "csv") {
-        read.csv(
-          input$fichier$datapath,
-          header = input$entetes,
-          sep = input$separateur,
-          stringsAsFactors = FALSE,
-          check.names = FALSE
+      d <- data_current()
+      
+      validate(
+        need(nrow(d) > 0, "Aucune donnee disponible."),
+        need(ncol(d) > 0, "Aucune colonne disponible.")
+      )
+      
+      grDevices::pdf(
+        file = file,
+        width = 11.7,
+        height = 8.3,
+        onefile = TRUE
+      )
+      
+      on.exit(grDevices::dev.off(), add = TRUE)
+      
+      # Fonction pour afficher une page de texte
+      draw_text_page <- function(title, lines) {
+        
+        graphics::par(
+          mar = c(1, 1, 3, 1),
+          family = "sans"
         )
-      } else if (extension %in% c("xlsx", "xls")) {
-        readxl::read_excel(
-          input$fichier$datapath,
-          sheet = input$feuille,
-          col_names = input$entetes
-        ) |> as.data.frame()
-      } else {
-        stop("Format non supporté.")
+        
+        graphics::plot.new()
+        
+        graphics::title(
+          main = title,
+          adj = 0,
+          cex.main = 1.6,
+          col.main = "#1F4E79"
+        )
+        
+        y <- 0.92
+        
+        for (line in lines) {
+          
+          wrapped <- strwrap(
+            as.character(line),
+            width = 115
+          )
+          
+          for (txt in wrapped) {
+            
+            if (y < 0.06) {
+              graphics::plot.new()
+              y <- 0.92
+            }
+            
+            graphics::text(
+              x = 0.03,
+              y = y,
+              labels = txt,
+              adj = c(0, 1),
+              cex = 0.85
+            )
+            
+            y <- y - 0.045
+          }
+        }
       }
       
-    }, error = function(e) {
-      showNotification(
-        paste("Erreur :", e$message),
-        type = "error",
-        duration = 8
+      # Informations generales
+      nb_rows <- nrow(d)
+      nb_cols <- ncol(d)
+      nb_missing <- sum(is.na(d))
+      missing_rate <- round(
+        nb_missing / (nb_rows * nb_cols) * 100,
+        2
       )
+      
+      nb_duplicates <- sum(
+        duplicated(d)
+      )
+      
+      source_name <- if (!is.null(rv$source)) {
+        rv$source
+      } else {
+        "Source inconnue"
+      }
+      
+      # PAGE 1 : PRESENTATION
+      draw_text_page(
+        "DATALAB INTELLIGENCE",
+        c(
+          "",
+          "RAPPORT PROFESSIONNEL D'ANALYSE DES DONNEES",
+          "",
+          paste("Date du rapport :", Sys.Date()),
+          paste("Source des donnees :", source_name),
+          "",
+          "RESUME EXECUTIF",
+          "",
+          paste("Nombre de lignes :", nb_rows),
+          paste("Nombre de colonnes :", nb_cols),
+          paste("Valeurs manquantes :", nb_missing),
+          paste("Taux de valeurs manquantes :", missing_rate, "%"),
+          paste("Lignes dupliquees :", nb_duplicates),
+          "",
+          "Ce rapport presente une synthese descriptive des donnees.",
+          "Les observations statistiques ne prouvent pas une relation",
+          "de cause a effet entre les variables."
+        )
+      )
+      
+      # PAGE 2 : QUALITE DES DONNEES
+      quality_table <- data.frame(
+        Variable = names(d),
+        Type = vapply(
+          d,
+          function(x) class(x)[1],
+          character(1)
+        ),
+        Valeurs_manquantes = vapply(
+          d,
+          function(x) sum(is.na(x)),
+          numeric(1)
+        ),
+        Pourcentage_manquant = vapply(
+          d,
+          function(x) {
+            round(mean(is.na(x)) * 100, 2)
+          },
+          numeric(1)
+        ),
+        Valeurs_distinctes = vapply(
+          d,
+          function(x) length(unique(x[!is.na(x)])),
+          integer(1)
+        ),
+        check.names = FALSE
+      )
+      
+      quality_lines <- c(
+        paste("Nombre total de variables :", nb_cols),
+        paste("Nombre total de valeurs manquantes :", nb_missing),
+        paste("Taux global de valeurs manquantes :", missing_rate, "%"),
+        paste("Nombre de lignes dupliquees :", nb_duplicates),
+        "",
+        "DETAIL PAR VARIABLE",
+        "",
+        paste(
+          format("VARIABLE", width = 25),
+          format("TYPE", width = 15),
+          format("MANQUANTS", width = 12),
+          format("%", width = 8),
+          "DISTINCTS"
+        ),
+        paste(rep("-", 75), collapse = "")
+      )
+      
+      for (i in seq_len(nrow(quality_table))) {
+        
+        quality_lines <- c(
+          quality_lines,
+          paste(
+            format(
+              substr(quality_table$Variable[i], 1, 24),
+              width = 25
+            ),
+            format(quality_table$Type[i], width = 15),
+            format(quality_table$Valeurs_manquantes[i], width = 12),
+            format(quality_table$Pourcentage_manquant[i], width = 8),
+            quality_table$Valeurs_distinctes[i]
+          )
+        )
+      }
+      
+      draw_text_page(
+        "QUALITE ET STRUCTURE DES DONNEES",
+        quality_lines
+      )
+      
+      # PAGE 3 : EXPLICATION SIMPLE
+      explanation <- c(
+        "INTERPRETATION DES RESULTATS",
+        "",
+        paste(
+          "Le jeu de donnees contient",
+          nb_rows, "lignes et", nb_cols, "colonnes."
+        ),
+        "",
+        if (nb_missing == 0) {
+          "Aucune valeur manquante n'a ete detectee."
+        } else {
+          paste(
+            "Des valeurs manquantes ont ete detectees :",
+            nb_missing,
+            "valeur(s). Une verification est recommandee."
+          )
+        },
+        "",
+        if (nb_duplicates == 0) {
+          "Aucune ligne dupliquee n'a ete detectee."
+        } else {
+          paste(
+            nb_duplicates,
+            "ligne(s) dupliquee(s) ont ete detectees."
+          )
+        },
+        "",
+        "COMMENT LIRE CES INDICATEURS ?",
+        "",
+        "- Les valeurs manquantes indiquent des informations absentes.",
+        "- Les doublons signalent des lignes identiques.",
+        "- Les valeurs distinctes indiquent la diversite des donnees.",
+        "- Une correlation ne signifie pas necessairement causalite.",
+        "",
+        "Ces indicateurs sont descriptifs et doivent etre interpretes",
+        "en tenant compte du contexte du projet."
+      )
+      
+      draw_text_page(
+        "EXPLICATION DES RESULTATS",
+        explanation
+      )
+      
+      # PAGE 4 : GRAPHIQUE
+      first_col <- names(d)[1]
+      
+      if (is.numeric(d[[first_col]])) {
+        
+        p <- ggplot2::ggplot(
+          d,
+          ggplot2::aes(x = .data[[first_col]])
+        ) +
+          ggplot2::geom_histogram(
+            fill = "#2878bd",
+            color = "white",
+            bins = 30,
+            na.rm = TRUE
+          ) +
+          ggplot2::labs(
+            title = paste("Distribution de", first_col),
+            x = first_col,
+            y = "Frequence"
+          ) +
+          ggplot2::theme_minimal(base_size = 13)
+        
+      } else {
+        
+        plot_data <- as.data.frame(
+          table(d[[first_col]], useNA = "ifany")
+        )
+        
+        names(plot_data) <- c("Categorie", "Effectif")
+        
+        plot_data <- plot_data[
+          order(plot_data$Effectif, decreasing = TRUE),
+          ,
+          drop = FALSE
+        ]
+        
+        plot_data <- head(plot_data, 20)
+        
+        p <- ggplot2::ggplot(
+          plot_data,
+          ggplot2::aes(
+            x = reorder(Categorie, Effectif),
+            y = Effectif
+          )
+        ) +
+          ggplot2::geom_col(
+            fill = "#2878bd"
+          ) +
+          ggplot2::coord_flip() +
+          ggplot2::labs(
+            title = paste("Distribution de", first_col),
+            x = first_col,
+            y = "Effectif"
+          ) +
+          ggplot2::theme_minimal(base_size = 13)
+      }
+      
+      print(p)
+      
+    }
+  )
+  
+  # Lecture du fichier CSV ou Excel.
+  observeEvent(input$file, {
+    req(input$file)
+    ext <- tolower(tools::file_ext(input$file$name))
+    
+    loaded <- tryCatch({
+      if (ext == "csv") {
+        read.csv(input$file$datapath,
+                 header = isTRUE(input$header),
+                 stringsAsFactors = FALSE,
+                 check.names = TRUE,
+                 fileEncoding = "UTF-8")
+      } else if (ext %in% c("xlsx", "xls")) {
+        selected_sheet <- input$sheet
+        if (is.null(selected_sheet) || !nzchar(selected_sheet)) {
+          selected_sheet <- 1
+        }
+        read_excel(input$file$datapath, sheet = selected_sheet,
+                   col_names = isTRUE(input$header))
+      } else {
+        stop("Format non supporte. Choisissez un fichier CSV ou Excel.")
+      }
+    }, error = function(e) {
+      showNotification(paste("Erreur de lecture :", e$message),
+                       type = "error", duration = 8)
       NULL
     })
     
-<<<<<<< HEAD
-    if (!is.null(resultat)) {
-      resultat <- as.data.frame(resultat)
-      donnees(resultat)
-=======
     if (!is.null(loaded)) {
       loaded <- as.data.frame(loaded, check.names = TRUE)
       if (ncol(loaded) == 0) {
@@ -496,6 +724,70 @@ server <- function(input, output, session) {
     as.data.frame(rv$data)
   })
   
+  # ---------------- AUTOMATIC DATA QUALITY ----------------
+  
+  quality_report <- reactive({
+    data_quality_report(data_current())
+  })
+  
+  # Score de qualite
+  output$quality_score_card <- renderUI({
+    
+    q <- quality_report()
+    
+    score_color <- if (q$score >= 75) {
+      "#1b7f3b"
+    } else if (q$score >= 60) {
+      "#c77700"
+    } else {
+      "#b3261e"
+    }
+    
+    div(
+      class = "stat-card",
+      
+      div(
+        class = "stat-label",
+        "Data Quality Score"
+      ),
+      
+      div(
+        class = "stat-number",
+        style = paste0("color:", score_color, ";"),
+        paste0(q$score, "/100")
+      ),
+      
+      tags$strong(q$status)
+    )
+  })
+  
+  # Tableau des problemes
+  output$quality_issues <- renderDT({
+    
+    q <- quality_report()
+    
+    datatable(
+      q$issues,
+      options = list(
+        dom = "t",
+        paging = FALSE,
+        searching = FALSE
+      ),
+      rownames = FALSE
+    )
+  })
+  
+  # Recommandations
+  output$quality_recommendations <- renderUI({
+    
+    q <- quality_report()
+    
+    tags$ul(
+      lapply(q$recommendations, tags$li)
+    )
+  })
+  
+  
   # Colonnes numeriques et qualitatives, recalculees a chaque import.
   numeric_cols <- reactive({
     d <- data_current()
@@ -511,6 +803,242 @@ server <- function(input, output, session) {
   
   # Module Consultant IA (utilise les donnees courantes de l'application)
   ai_consultant_server("ai", data = data_current, source_name = reactive(rv$source))
+  
+  #data visualisation
+  data_visualisation_server(
+    "visualisation",
+    data = reactive(rv$data)
+  )
+  
+  # ============================================================
+  # PREDICTIVE INTELLIGENCE
+  # ============================================================
+  
+  # Mise a jour des colonnes disponibles
+  observe({
+    
+    d <- data_current()
+    
+    time_choices <- names(d)
+    target_choices <- names(d)[
+      vapply(d, is.numeric, logical(1))
+    ]
+    
+    updateSelectInput(
+      session,
+      "forecast_time",
+      choices = time_choices,
+      selected = if (length(time_choices)) time_choices[1] else NULL
+    )
+    
+    updateSelectInput(
+      session,
+      "forecast_target",
+      choices = target_choices,
+      selected = if (length(target_choices)) target_choices[1] else NULL
+    )
+  })
+  
+  # Calcul des previsions
+  forecast_result <- eventReactive(input$run_forecast, {
+    
+    req(input$forecast_time)
+    req(input$forecast_target)
+    req(input$forecast_horizon)
+    
+    if (input$forecast_time == input$forecast_target) {
+      showNotification(
+        "Choisissez deux colonnes differentes.",
+        type = "error"
+      )
+      return(NULL)
+    }
+    
+    tryCatch({
+      
+      predictive_forecast(
+        data = data_current(),
+        time_col = input$forecast_time,
+        target_col = input$forecast_target,
+        horizon = input$forecast_horizon
+      )
+      
+    }, error = function(e) {
+      
+      showNotification(
+        paste("Erreur de prevision :", e$message),
+        type = "error",
+        duration = 10
+      )
+      
+      NULL
+    })
+  })
+  
+  # Tableau des previsions
+  output$forecast_table <- renderDT({
+    
+    result <- forecast_result()
+    req(result)
+    
+    forecast_table <- result$forecast
+    
+    forecast_table$prediction <- round(
+      forecast_table$prediction, 3
+    )
+    
+    forecast_table$lower <- round(
+      forecast_table$lower, 3
+    )
+    
+    forecast_table$upper <- round(
+      forecast_table$upper, 3
+    )
+    
+    names(forecast_table) <- c(
+      "Periode",
+      "Prevision",
+      "Limite inferieure (95%)",
+      "Limite superieure (95%)"
+    )
+    
+    datatable(
+      forecast_table,
+      options = list(
+        pageLength = 10,
+        searching = FALSE,
+        scrollX = TRUE
+      ),
+      rownames = FALSE
+    )
+  })
+  
+  # Graphique des previsions
+  output$forecast_plot <- renderPlot({
+    
+    result <- forecast_result()
+    req(result)
+    
+    ggplot() +
+      
+      geom_line(
+        data = result$actual,
+        aes(x = time, y = value),
+        color = "#2878bd",
+        linewidth = 1
+      ) +
+      
+      geom_point(
+        data = result$actual,
+        aes(x = time, y = value),
+        color = "#2878bd",
+        size = 2
+      ) +
+      
+      geom_ribbon(
+        data = result$forecast,
+        aes(
+          x = time,
+          ymin = lower,
+          ymax = upper
+        ),
+        fill = "#f5b041",
+        alpha = 0.25
+      ) +
+      
+      geom_line(
+        data = result$forecast,
+        aes(x = time, y = prediction),
+        color = "#d35400",
+        linewidth = 1,
+        linetype = "dashed"
+      ) +
+      
+      geom_point(
+        data = result$forecast,
+        aes(x = time, y = prediction),
+        color = "#d35400",
+        size = 3
+      ) +
+      
+      labs(
+        title = "Evolution historique et previsions",
+        x = input$forecast_time,
+        y = input$forecast_target,
+        caption = "Orange : previsions | Zone orange : intervalle de prediction a 95%"
+      ) +
+      
+      theme_minimal(base_size = 13)
+  })
+  
+  # Evaluation du modele
+  output$forecast_metrics <- renderPrint({
+    
+    result <- forecast_result()
+    req(result)
+    
+    cat("Modele : Regression lineaire\n")
+    cat("Observations utilisees :", result$observations, "\n")
+    cat("MAE :", round(result$mae, 3), "\n")
+    cat("RMSE :", round(result$rmse, 3), "\n")
+    cat(
+      "Pas temporel estime :",
+      round(result$time_step, 3),
+      "\n"
+    )
+  })
+  
+  # Explication automatique
+  output$forecast_explanation <- renderUI({
+    
+    result <- forecast_result()
+    req(result)
+    
+    slope <- unname(coef(result$model)[2])
+    
+    trend_text <- if (slope > 0) {
+      "une tendance generale a la hausse"
+    } else if (slope < 0) {
+      "une tendance generale a la baisse"
+    } else {
+      "une tendance globalement stable"
+    }
+    
+    tagList(
+      
+      p(
+        strong("Variable cible : "),
+        input$forecast_target
+      ),
+      
+      p(
+        strong("Variable temporelle : "),
+        input$forecast_time
+      ),
+      
+      p(
+        "Le modele lineaire detecte ",
+        trend_text,
+        " dans les donnees historiques."
+      ),
+      
+      p(
+        "Le MAE mesure l'erreur absolue moyenne sur les donnees de test."
+      ),
+      
+      p(
+        "Le RMSE mesure egalement l'erreur de prediction, en penalissant davantage les grandes erreurs."
+      ),
+      
+      p(
+        "L'intervalle de prediction a 95% represente une plage d'incertitude autour des estimations."
+      ),
+      
+      p(
+        "Attention : ce modele utilise une tendance lineaire. Il ne modelise pas automatiquement la saisonnalite ni les evenements exceptionnels."
+      )
+    )
+  })
   
   # ---------------- DASHBOARD ----------------
   
@@ -676,299 +1204,155 @@ server <- function(input, output, session) {
         geom_histogram(bins = 30, fill = "#2878bd", color = "white") +
         labs(x = x, y = "Effectif", title = paste("Distribution de", x)) +
         theme_minimal(base_size = 13)
->>>>>>> e1e67a59ae158d772e847973e275875648eb6222
       
-      showNotification(
-        "Données importées avec succès.",
-        type = "message"
+    } else if (type == "bar") {
+      counts <- as.data.frame(table(d[[x]], useNA = "ifany"))
+      names(counts) <- c("Modalite", "Effectif")
+      ggplot(counts, aes(x = reorder(Modalite, -Effectif), y = Effectif)) +
+        geom_col(fill = "#2878bd") +
+        labs(x = x, y = "Effectif", title = paste("Effectifs de", x)) +
+        theme_minimal(base_size = 13) +
+        theme(axis.text.x = element_text(angle = 35, hjust = 1))
+      
+    } else if (type == "scatter") {
+      validate(need(nzchar(y) && y %in% names(d),
+                    "Choisissez une variable numerique en Y."))
+      validate(need(is.numeric(d[[x]]) && is.numeric(d[[y]]),
+                    "Le nuage de points necessite deux variables numeriques."))
+      ggplot(d, aes(x = .data[[x]], y = .data[[y]])) +
+        geom_point(color = "#2878bd", alpha = 0.7, na.rm = TRUE) +
+        labs(x = x, y = y, title = paste(y, "en fonction de", x)) +
+        theme_minimal(base_size = 13)
+      
+    } else if (type == "box") {
+      validate(need(nzchar(y) && y %in% names(d),
+                    "Choisissez une variable numerique en Y."))
+      validate(need(is.numeric(d[[y]]),
+                    "La variable Y doit etre numerique pour une boite a moustaches."))
+      plot_data <- data.frame(
+        categorie = as.factor(d[[x]]),
+        valeur = d[[y]]
       )
-    }
-  })
-  
-  # Etat de l'importation
-  output$etat_import <- renderUI({
-    if (is.null(donnees())) {
-      return(tags$p("Aucun dataset chargé.", style = "color:#64748b;"))
-    }
-    
-    tags$div(
-      class = "alert alert-success",
-      paste(
-        "Dataset chargé :",
-        nrow(donnees()), "lignes et",
-        ncol(donnees()), "colonnes."
-      )
-    )
-  })
-  
-  # Mise à jour des variables disponibles
-  observe({
-    df <- donnees()
-    req(df)
-    
-    numeriques <- names(df)[vapply(df, is.numeric, logical(1))]
-    toutes <- names(df)
-    
-    updateSelectInput(
-      session, "variable_stats",
-      choices = numeriques
-    )
-    
-    updateSelectInput(
-      session, "variable_graph",
-      choices = toutes
-    )
-    
-    updateSelectInput(
-      session, "var_x",
-      choices = numeriques
-    )
-    
-    updateSelectInput(
-      session, "var_y",
-      choices = numeriques
-    )
-  })
-  
-  # Dashboard
-  output$nb_lignes <- renderText({
-    req(donnees())
-    nrow(donnees())
-  })
-  
-  output$nb_colonnes <- renderText({
-    req(donnees())
-    ncol(donnees())
-  })
-  
-  output$nb_manquantes <- renderText({
-    req(donnees())
-    sum(is.na(donnees()))
-  })
-  
-  output$taille_donnees <- renderText({
-    req(donnees())
-    paste(round(as.numeric(object.size(donnees())) / 1024, 1), "Ko")
-  })
-  
-  output$dashboard_table <- renderDT({
-    req(donnees())
-    datatable(
-      head(donnees(), 10),
-      options = list(scrollX = TRUE, pageLength = 5)
-    )
-  })
-  
-  # Exploration
-  output$structure <- renderPrint({
-    req(donnees())
-    str(donnees())
-  })
-  
-  output$resume <- renderDT({
-    req(donnees())
-    df <- donnees()
-    
-    resultat <- do.call(
-      rbind,
-      lapply(names(df), function(nom) {
-        resumer_variable(df[[nom]], nom)
-      })
-    )
-    
-    datatable(resultat, options = list(scrollX = TRUE))
-  })
-  
-  output$table_complete <- renderDT({
-    req(donnees())
-    datatable(
-      donnees(),
-      filter = "top",
-      options = list(
-        scrollX = TRUE,
-        pageLength = 10
-      )
-    )
-  })
-  
-  # Statistiques descriptives
-  variable_numerique <- reactive({
-    req(donnees(), input$variable_stats)
-    x <- donnees()[[input$variable_stats]]
-    req(is.numeric(x))
-    x <- x[is.finite(x)]
-    req(length(x) > 0)
-    x
-  })
-  
-  output$moyenne <- renderText({
-    round(mean(variable_numerique()), 3)
-  })
-  
-  output$mediane <- renderText({
-    round(median(variable_numerique()), 3)
-  })
-  
-  output$ecart_type <- renderText({
-    x <- variable_numerique()
-    if (length(x) > 1) {
-      round(sd(x), 3)
-    } else {
-      "N/A"
-    }
-  })
-  
-  output$variance <- renderText({
-    x <- variable_numerique()
-    if (length(x) > 1) {
-      round(var(x), 3)
-    } else {
-      "N/A"
-    }
-  })
-  
-  output$histogramme <- renderPlot({
-    x <- variable_numerique()
-    
-    ggplot(data.frame(valeur = x), aes(x = valeur)) +
-      geom_histogram(
-        bins = 30,
-        fill = "#2563eb",
-        color = "white"
-      ) +
-      labs(
-        title = paste("Distribution de", input$variable_stats),
-        x = input$variable_stats,
-        y = "Fréquence"
-      ) +
-      theme_minimal(base_size = 14)
-  })
-  
-  # Visualisations
-  output$graphique <- renderPlot({
-    req(donnees(), input$variable_graph)
-    
-    df <- donnees()
-    nom <- input$variable_graph
-    x <- df[[nom]]
-    
-    if (input$type_graph == "hist") {
-      validate(need(is.numeric(x), "Choisissez une variable numérique."))
-      
-      ggplot(df, aes(x = .data[[nom]])) +
-        geom_histogram(
-          bins = 30,
-          fill = "#2563eb",
-          color = "white"
-        ) +
-        labs(x = nom, y = "Fréquence") +
-        theme_minimal(base_size = 14)
-      
-    } else if (input$type_graph == "bar") {
-      df$variable_temporaire <- as.character(x)
-      
-      ggplot(df, aes(x = variable_temporaire)) +
-        geom_bar(fill = "#0f766e") +
-        labs(x = nom, y = "Effectif") +
-        theme_minimal(base_size = 14) +
-        theme(axis.text.x = element_text(angle = 45, hjust = 1))
+      ggplot(plot_data, aes(x = categorie, y = valeur)) +
+        geom_boxplot(fill = "#7fb3d5", na.rm = TRUE) +
+        labs(x = x, y = y, title = paste("Distribution de", y, "par", x)) +
+        theme_minimal(base_size = 13) +
+        theme(axis.text.x = element_text(angle = 35, hjust = 1))
       
     } else {
-      validate(need(is.numeric(x), "Choisissez une variable numérique."))
-      
-      ggplot(df, aes(y = .data[[nom]])) +
-        geom_boxplot(fill = "#0f766e") +
-        labs(y = nom) +
-        theme_minimal(base_size = 14)
+      validate(need(nzchar(y) && y %in% names(d),
+                    "Choisissez une variable numerique en Y."))
+      validate(need(is.numeric(d[[x]]) && is.numeric(d[[y]]),
+                    "La courbe necessite deux variables numeriques."))
+      plot_data <- d[order(d[[x]]), , drop = FALSE]
+      ggplot(plot_data, aes(x = .data[[x]], y = .data[[y]])) +
+        geom_line(color = "#2878bd", linewidth = 1, na.rm = TRUE) +
+        geom_point(color = "#17365d", na.rm = TRUE) +
+        labs(x = x, y = y, title = paste("Evolution de", y, "selon", x)) +
+        theme_minimal(base_size = 13)
     }
   })
   
-  # Analyse des relations
-  output$relation <- renderPlot({
-    req(donnees(), input$var_x, input$var_y)
-    
-    df <- donnees()
-    
-    ggplot(
-      df,
-      aes(
-        x = .data[[input$var_x]],
-        y = .data[[input$var_y]]
-      )
-    ) +
-      geom_point(color = "#2563eb", alpha = 0.7) +
-      geom_smooth(method = "lm", se = TRUE, color = "#dc2626") +
-      labs(
-        x = input$var_x,
-        y = input$var_y
-      ) +
-      theme_minimal(base_size = 14)
+  # ---------------- ANALYSE AVANCEE ----------------
+  
+  output$correlation_table <- renderDT({
+    cols <- numeric_cols()
+    validate(need(length(cols) >= 2,
+                  "Il faut au moins deux variables numeriques pour calculer la correlation."))
+    d <- data_current()[, cols, drop = FALSE]
+    d <- d[, vapply(d, function(x) sum(!is.na(x)) > 1 &&
+                      length(unique(x[!is.na(x)])) > 1, logical(1)),
+           drop = FALSE]
+    validate(need(ncol(d) >= 2,
+                  "Il faut au moins deux variables numeriques non constantes."))
+    cor_matrix <- suppressWarnings(cor(d, use = "pairwise.complete.obs"))
+    datatable(round(cor_matrix, 3),
+              options = list(scrollX = TRUE, dom = "t"),
+              rownames = TRUE)
   })
   
-  output$correlation <- renderPrint({
-    req(donnees(), input$var_x, input$var_y)
-    
-    df <- donnees()
-    x <- df[[input$var_x]]
-    y <- df[[input$var_y]]
-    
-    valide <- complete.cases(x, y) & is.finite(x) & is.finite(y)
-    
-    validate(
-      need(sum(valide) >= 2, "Pas assez de données pour calculer la corrélation."),
-      need(sd(x[valide]) > 0 && sd(y[valide]) > 0,
-           "La corrélation ne peut pas être calculée.")
-    )
-    
-    cor(
-      x[valide],
-      y[valide],
-      method = "pearson"
-    )
+  output$reg_x_ui <- renderUI({
+    cols <- numeric_cols()
+    if (length(cols) < 2) return(helpText("Deux variables numeriques sont necessaires."))
+    selectInput("reg_x", "Variable explicative (X)", choices = cols,
+                selected = cols[1])
   })
   
-  # Export CSV
-  output$export_csv <- downloadHandler(
+  output$reg_y_ui <- renderUI({
+    cols <- numeric_cols()
+    if (length(cols) < 2) return(helpText("Deux variables numeriques sont necessaires."))
+    selectInput("reg_y", "Variable a expliquer (Y)", choices = cols,
+                selected = cols[2])
+  })
+  
+  regression_model <- reactive({
+    d <- data_current()
+    req(input$reg_x, input$reg_y)
+    validate(need(input$reg_x != input$reg_y,
+                  "Choisissez deux variables differentes."))
+    validate(need(input$reg_x %in% names(d) && input$reg_y %in% names(d),
+                  "Les variables selectionnees ne sont plus disponibles."))
+    validate(need(is.numeric(d[[input$reg_x]]) &&
+                    is.numeric(d[[input$reg_y]]),
+                  "La regression necessite deux variables numeriques."))
+    
+    model_data <- data.frame(
+      x = d[[input$reg_x]],
+      y = d[[input$reg_y]]
+    )
+    model_data <- model_data[complete.cases(model_data), , drop = FALSE]
+    validate(need(nrow(model_data) >= 3,
+                  "Il faut au moins trois lignes completes pour la regression."))
+    validate(need(length(unique(model_data$x)) > 1,
+                  "La variable X doit contenir plusieurs valeurs differentes."))
+    lm(y ~ x, data = model_data)
+  })
+  
+  output$regression_text <- renderPrint({
+    model <- regression_model()
+    print(summary(model))
+  })
+  
+  output$regression_plot <- renderPlot({
+    model <- regression_model()
+    model_data <- model$model
+    names(model_data) <- c("y", "x")
+    ggplot(model_data, aes(x = x, y = y)) +
+      geom_point(color = "#2878bd", alpha = 0.7) +
+      geom_smooth(method = "lm", se = TRUE, color = "#d35400") +
+      labs(x = input$reg_x, y = input$reg_y,
+           title = "Regression lineaire") +
+      theme_minimal(base_size = 13)
+  })
+  
+  # ---------------- EXPORTATION ----------------
+  
+  output$download_csv <- downloadHandler(
     filename = function() {
-      "donnees_exportees.csv"
+      paste0("donnees_exportees_", Sys.Date(), ".csv")
     },
     content = function(file) {
-      req(donnees())
-      write.csv(
-        donnees(),
-        file,
-        row.names = FALSE,
-        fileEncoding = "UTF-8"
-      )
+      write.csv(data_current(), file, row.names = FALSE,
+                fileEncoding = "UTF-8")
     }
   )
   
-  # Export du résumé
-  output$export_resume <- downloadHandler(
+  output$download_plot <- downloadHandler(
     filename = function() {
-      "resume_statistique.csv"
+      paste0("graphique_", Sys.Date(), ".png")
     },
     content = function(file) {
-      req(donnees())
-      df <- donnees()
-      
-      resultat <- do.call(
-        rbind,
-        lapply(names(df), function(nom) {
-          resumer_variable(df[[nom]], nom)
-        })
-      )
-      
-      write.csv(
-        resultat,
-        file,
-        row.names = FALSE,
-        fileEncoding = "UTF-8"
-      )
+      d <- data_current()
+      validate(need(nrow(d) > 0, "Aucune donnee a afficher."))
+      p <- ggplot(d, aes(x = .data[[names(d)[1]]])) +
+        geom_bar(fill = "#2878bd", na.rm = TRUE) +
+        labs(x = names(d)[1], y = "Effectif",
+             title = paste("Distribution de", names(d)[1])) +
+        theme_minimal(base_size = 13)
+      ggsave(file, plot = p, width = 9, height = 5, dpi = 300)
     }
   )
 }
 
-# 5. Lancement de l'application -------------------------------
-
+# ------------------------- LANCEMENT -------------------------
 shinyApp(ui = ui, server = server)

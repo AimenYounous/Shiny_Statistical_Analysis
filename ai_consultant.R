@@ -178,6 +178,351 @@ build_data_profile <- function(df, source_name = NULL, max_cols = 40, include_sa
   paste(lines, collapse = "\n")
 }
 
+# ============================================================
+# SMART RECOMMENDATIONS
+# ============================================================
+
+build_smart_recommendations <- function(df) {
+  
+  df <- as.data.frame(df, stringsAsFactors = FALSE)
+  
+  recommendations <- data.frame(
+    Priorite = character(0),
+    Constat = character(0),
+    Recommandation = character(0),
+    stringsAsFactors = FALSE
+  )
+  
+  add_rec <- function(priority, finding, action) {
+    recommendations <<- rbind(
+      recommendations,
+      data.frame(
+        Priorite = priority,
+        Constat = finding,
+        Recommandation = action,
+        stringsAsFactors = FALSE
+      )
+    )
+  }
+  
+  if (nrow(df) == 0 || ncol(df) == 0) {
+    add_rec(
+      "Elevee",
+      "Aucune donnee disponible.",
+      "Chargez un fichier contenant des observations et des colonnes exploitables."
+    )
+    return(recommendations)
+  }
+  
+  # 1. Valeurs manquantes
+  missing_by_col <- colSums(is.na(df))
+  
+  for (nm in names(missing_by_col)) {
+    nb <- missing_by_col[[nm]]
+    
+    if (nb > 0) {
+      pct <- round(100 * nb / nrow(df), 1)
+      
+      add_rec(
+        if (pct >= 20) "Elevee" else "Moyenne",
+        paste0(nm, " contient ", nb, " valeurs manquantes (", pct, "%)."),
+        paste0(
+          "Etudiez la cause des valeurs manquantes dans ", nm,
+          " avant de choisir une methode de traitement."
+        )
+      )
+    }
+  }
+  
+  # 2. Lignes dupliquees
+  duplicate_count <- sum(duplicated(df))
+  
+  if (duplicate_count > 0) {
+    add_rec(
+      "Moyenne",
+      paste(duplicate_count, "lignes dupliquees detectees."),
+      "Verifiez si ces doublons sont legitimes avant toute suppression."
+    )
+  }
+  
+  # 3. Colonnes numeriques
+  numeric_cols <- names(df)[
+    vapply(df, is.numeric, logical(1))
+  ]
+  
+  for (nm in numeric_cols) {
+    
+    x <- df[[nm]]
+    x <- x[is.finite(x)]
+    
+    if (length(x) >= 4) {
+      
+      q <- stats::quantile(
+        x,
+        probs = c(0.25, 0.75),
+        na.rm = TRUE,
+        names = FALSE
+      )
+      
+      iqr <- q[2] - q[1]
+      
+      if (iqr > 0) {
+        outliers <- sum(
+          x < q[1] - 1.5 * iqr |
+            x > q[2] + 1.5 * iqr
+        )
+        
+        if (outliers > 0) {
+          add_rec(
+            "Moyenne",
+            paste(outliers, "valeurs extremes detectees dans", nm),
+            paste(
+              "Verifiez ces observations dans", nm,
+              "pour distinguer les erreurs des valeurs atypiques legitimes."
+            )
+          )
+        }
+      }
+    }
+    
+    if (length(x) > 0 && length(unique(x)) <= 1) {
+      add_rec(
+        "Faible",
+        paste("La colonne", nm, "est constante ou presque constante."),
+        paste(
+          "Verifiez l'utilite de", nm,
+          "dans les analyses statistiques et les modeles."
+        )
+      )
+    }
+  }
+  
+  # 4. Correlations fortes
+  if (length(numeric_cols) >= 2) {
+    
+    selected_cols <- utils::head(numeric_cols, 15)
+    
+    cm <- suppressWarnings(
+      stats::cor(
+        df[selected_cols],
+        use = "pairwise.complete.obs"
+      )
+    )
+    
+    cm[lower.tri(cm, diag = TRUE)] <- NA
+    
+    idx <- which(
+      !is.na(cm) & abs(cm) >= 0.70,
+      arr.ind = TRUE
+    )
+    
+    if (nrow(idx) > 0) {
+      
+      idx <- idx[
+        order(
+          abs(cm[idx]),
+          decreasing = TRUE
+        ),
+        ,
+        drop = FALSE
+      ]
+      
+      for (i in seq_len(min(3, nrow(idx)))) {
+        
+        col_a <- rownames(cm)[idx[i, 1]]
+        col_b <- colnames(cm)[idx[i, 2]]
+        corr <- cm[idx[i, 1], idx[i, 2]]
+        
+        add_rec(
+          "Moyenne",
+          paste0(
+            "Correlation forte entre ",
+            col_a, " et ", col_b,
+            " (r = ", round(corr, 2), ")."
+          ),
+          "Etudiez cette relation plus en detail. Une correlation ne prouve pas une causalite."
+        )
+      }
+    }
+  }
+  
+  # 5. Tendances temporelles
+  time_col <- find_time_col(df)
+  
+  if (!is.null(time_col)) {
+    
+    time_values <- to_years(df[[time_col]])
+    
+    for (nm in utils::head(numeric_cols, 5)) {
+      
+      if (nm == time_col) next
+      
+      st <- lm_stats(time_values, df[[nm]])
+      
+      if (!is.null(st) && st$p < 0.05) {
+        
+        direction <- if (st$slope > 0) {
+          "une tendance a la hausse"
+        } else {
+          "une tendance a la baisse"
+        }
+        
+        add_rec(
+          "Moyenne",
+          paste0(
+            nm, " presente ", direction,
+            " (p-value = ", .fp(st$p), ")."
+          ),
+          paste(
+            "Analysez cette evolution dans le temps et verifiez si elle se maintient sur les periodes recentes."
+          )
+        )
+      }
+    }
+  }
+  
+  # 6. Recommandation par defaut
+  if (nrow(recommendations) == 0) {
+    add_rec(
+      "Faible",
+      "Aucun probleme ou signal majeur detecte par les controles automatiques.",
+      "Explorez les segments, les variables et les relations metier pour identifier de nouvelles opportunites."
+    )
+  }
+  
+  recommendations
+}
+
+
+# ============================================================
+# EXPLAINABLE AI
+# ============================================================
+
+build_explainability_report <- function(df) {
+  
+  df <- as.data.frame(df, stringsAsFactors = FALSE)
+  
+  if (nrow(df) == 0 || ncol(df) == 0) {
+    return(
+      data.frame(
+        Indicateur = "Donnees",
+        Valeur = "Indisponibles",
+        Explication = "Chargez un jeu de donnees pour lancer l'analyse.",
+        stringsAsFactors = FALSE
+      )
+    )
+  }
+  
+  n <- nrow(df)
+  p <- ncol(df)
+  
+  numeric_cols <- names(df)[
+    vapply(df, is.numeric, logical(1))
+  ]
+  
+  categorical_cols <- names(df)[
+    vapply(
+      df,
+      function(x) is.character(x) || is.factor(x) || is.logical(x),
+      logical(1)
+    )
+  ]
+  
+  missing_count <- sum(is.na(df))
+  missing_pct <- round(
+    100 * missing_count / max(1, n * p),
+    2
+  )
+  
+  duplicate_count <- sum(duplicated(df))
+  
+  report <- data.frame(
+    Indicateur = c(
+      "Nombre de lignes",
+      "Nombre de colonnes",
+      "Variables numeriques",
+      "Variables qualitatives",
+      "Valeurs manquantes",
+      "Lignes dupliquees"
+    ),
+    
+    Valeur = c(
+      n,
+      p,
+      length(numeric_cols),
+      length(categorical_cols),
+      paste0(missing_count, " (", missing_pct, "%)"),
+      duplicate_count
+    ),
+    
+    Explication = c(
+      "Nombre d'observations presentes dans le jeu de donnees.",
+      "Nombre de variables disponibles pour l'analyse.",
+      "Variables pouvant etre utilisees pour les calculs numeriques.",
+      "Variables pouvant servir a segmenter les observations.",
+      "Cellules sans valeur. Elles peuvent influencer les resultats.",
+      "Lignes identiques a d'autres lignes du jeu de donnees."
+    ),
+    
+    stringsAsFactors = FALSE
+  )
+  
+  # Ajouter une explication des correlations fortes
+  if (length(numeric_cols) >= 2) {
+    
+    selected_cols <- utils::head(numeric_cols, 15)
+    
+    cm <- suppressWarnings(
+      stats::cor(
+        df[selected_cols],
+        use = "pairwise.complete.obs"
+      )
+    )
+    
+    cm[lower.tri(cm, diag = TRUE)] <- NA
+    
+    idx <- which(
+      !is.na(cm) & abs(cm) >= 0.70,
+      arr.ind = TRUE
+    )
+    
+    if (nrow(idx) > 0) {
+      
+      idx <- idx[
+        order(abs(cm[idx]), decreasing = TRUE),
+        ,
+        drop = FALSE
+      ]
+      
+      for (i in seq_len(min(3, nrow(idx)))) {
+        
+        a <- rownames(cm)[idx[i, 1]]
+        b <- colnames(cm)[idx[i, 2]]
+        value <- round(cm[idx[i, 1], idx[i, 2]], 2)
+        
+        report <- rbind(
+          report,
+          data.frame(
+            Indicateur = "Correlation",
+            Valeur = paste0(a, " / ", b, " : ", value),
+            Explication = paste(
+              "Le coefficient varie entre -1 et +1.",
+              "Une valeur proche de +1 indique une relation lineaire positive ;",
+              "une valeur proche de -1 indique une relation negative.",
+              "Cela ne prouve pas une relation de causalite."
+            ),
+            stringsAsFactors = FALSE
+          )
+        )
+      }
+    }
+  }
+  
+  report
+}
+
+
+
 # ---------------------------- PROMPTS --------------------------------
 consultant_system_prompt <- function() {
   paste(
@@ -226,14 +571,52 @@ consultant_system_prompt <- function() {
 }
 
 build_user_prompt <- function(profile, location, budget_txt, notes) {
+  
   paste0(
+    
     "CONTEXTE (facultatif, fourni par l'utilisateur)\n",
-    "- Localisation / marche vise : ", location %||% "non precise", "\n",
-    "- Budget de depart : ", budget_txt, "\n",
-    "- Remarques de l'utilisateur : ", notes %||% "aucune", "\n\n",
+    
+    "- Localisation / marche vise : ",
+    location %||% "non precise", "\n",
+    
+    "- Budget de depart : ",
+    budget_txt, "\n",
+    
+    "- Remarques de l'utilisateur : ",
+    notes %||% "aucune", "\n\n",
+    
     "ANALYSE AUTOMATIQUE DES DONNEES CHARGEES DANS L'APPLICATION\n",
+    
     profile, "\n\n",
+    
+    "EXIGENCES SMART RECOMMENDATIONS :\n",
+    
+    "1. Utilise les recommandations automatiques comme point de depart.\n",
+    
+    "2. Propose des actions concretes, classees par priorite.\n",
+    
+    "3. Pour chaque action, indique la variable concernee et le constat chiffre qui la justifie.\n",
+    
+    "4. Explique comment l'action peut ameliorer la qualite des donnees ou la decision business.\n",
+    
+    "5. Ne recommande pas automatiquement la suppression des valeurs extremes ou des doublons.\n\n",
+    
+    "EXIGENCES EXPLAINABLE AI :\n",
+    
+    "1. Explique les indicateurs statistiques importants en langage simple.\n",
+    
+    "2. Explique les correlations, tendances, moyennes et valeurs extremes utilisees.\n",
+    
+    "3. Distingue clairement les faits observes, les interpretations et les hypotheses.\n",
+    
+    "4. Pour chaque conclusion importante, precise les chiffres qui la justifient.\n",
+    
+    "5. Ne presente jamais une correlation comme une preuve de causalite.\n",
+    
+    "6. Si les donnees sont insuffisantes, indique clairement les limites de l'analyse.\n\n",
+    
     "Donne ton verdict et le plan complet selon le format obligatoire."
+    
   )
 }
 
@@ -333,6 +716,11 @@ ai_consultant_ui <- function(id) {
       "business, donner un verdict et generer votre plan d'execution."),
     wellPanel(
       uiOutput(ns("data_card")),
+      uiOutput(ns("smart_recommendations")),
+      
+      tags$hr(),
+      
+      uiOutput(ns("explainability_panel")),
       tags$details(
         class = "ai-opts",
         tags$summary("Options (facultatif)"),
@@ -379,11 +767,64 @@ ai_consultant_server <- function(id, data, source_name = NULL) {
     })
 
     profile_r <- reactive({
+      
       d <- data()
-      validate(need(is.data.frame(d) && nrow(d) > 0,
-                    "Aucune donnee : chargez un fichier dans l'onglet Exploration."))
-      build_data_profile(d, source_name = current_source(),
-                         include_sample = isTRUE(input$sample))
+      
+      validate(
+        need(
+          is.data.frame(d) && nrow(d) > 0,
+          "Aucune donnee : chargez un fichier dans l'onglet Exploration."
+        )
+      )
+      
+      # Profil statistique existant
+      base_profile <- build_data_profile(
+        d,
+        source_name = current_source(),
+        include_sample = isTRUE(input$sample)
+      )
+      
+      # Smart Recommendations
+      smart <- build_smart_recommendations(d)
+      
+      smart_lines <- vapply(
+        seq_len(nrow(smart)),
+        function(i) {
+          paste0(
+            "- Priorite : ", smart$Priorite[i],
+            " | Constat : ", smart$Constat[i],
+            " | Action : ", smart$Recommandation[i]
+          )
+        },
+        character(1)
+      )
+      
+      # Explainable AI
+      explain <- build_explainability_report(d)
+      
+      explain_lines <- vapply(
+        seq_len(nrow(explain)),
+        function(i) {
+          paste0(
+            "- ", explain$Indicateur[i],
+            " : ", explain$Valeur[i],
+            " | Explication : ", explain$Explication[i]
+          )
+        },
+        character(1)
+      )
+      
+      paste(
+        base_profile,
+        
+        "SMART RECOMMENDATIONS :",
+        paste(smart_lines, collapse = "\n"),
+        
+        "EXPLAINABLE AI - EXPLICATION DES INDICATEURS :",
+        paste(explain_lines, collapse = "\n"),
+        
+        sep = "\n\n"
+      )
     })
 
     output$data_card <- renderUI({
@@ -403,6 +844,103 @@ ai_consultant_server <- function(id, data, source_name = NULL) {
       )
     })
 
+    # ============================================================
+    # SMART RECOMMENDATIONS - INTERFACE
+    # ============================================================
+    
+    output$smart_recommendations <- renderUI({
+      
+      d <- tryCatch(data(), error = function(e) NULL)
+      
+      if (is.null(d) || !is.data.frame(d) || nrow(d) == 0) {
+        return(NULL)
+      }
+      
+      rec <- build_smart_recommendations(d)
+      
+      tags$div(
+        
+        h4("Smart Recommendations"),
+        
+        p(
+          "Recommandations generees automatiquement a partir des donnees."
+        ),
+        
+        tags$ul(
+          lapply(
+            seq_len(nrow(rec)),
+            function(i) {
+              
+              tags$li(
+                
+                tags$strong(
+                  paste0("[", rec$Priorite[i], "] ")
+                ),
+                
+                tags$strong(rec$Constat[i]),
+                
+                tags$p(
+                  style = "margin: 3px 0 12px 0;",
+                  rec$Recommandation[i]
+                )
+              )
+            }
+          )
+        )
+      )
+    })
+    
+    
+    # ============================================================
+    # EXPLAINABLE AI - INTERFACE
+    # ============================================================
+    
+    output$explainability_panel <- renderUI({
+      
+      d <- tryCatch(data(), error = function(e) NULL)
+      
+      if (is.null(d) || !is.data.frame(d) || nrow(d) == 0) {
+        return(NULL)
+      }
+      
+      report <- build_explainability_report(d)
+      
+      tags$div(
+        
+        h4("Explainable AI"),
+        
+        p(
+          "Comprendre les indicateurs et les informations utilises dans l'analyse."
+        ),
+        
+        tags$table(
+          class = "table table-bordered table-striped",
+          
+          tags$thead(
+            tags$tr(
+              tags$th("Indicateur"),
+              tags$th("Valeur"),
+              tags$th("Explication")
+            )
+          ),
+          
+          tags$tbody(
+            lapply(
+              seq_len(nrow(report)),
+              function(i) {
+                
+                tags$tr(
+                  tags$td(report$Indicateur[i]),
+                  tags$td(report$Valeur[i]),
+                  tags$td(report$Explication[i])
+                )
+              }
+            )
+          )
+        )
+      )
+    })
+    
     output$profile_text <- renderText({
       profile_r()
     })
