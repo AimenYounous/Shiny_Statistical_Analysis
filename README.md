@@ -4,16 +4,17 @@
 > **Encadré par :** M. Khalid Qbouche  
 > **Réalisé par :**  
 > - **Aimen Younous**  
-> - **Abdelaziz Ait Mhind Oubrahim**  
+> - **Abdelziz Ait Mhind Oubrahim**  
 > - **Hamza Alahyane**  
 >
 > **Sujet :** Application Shiny interactive d'exploration et d'analyse statistique de données avec R
 
 ---
 
+
 ## **1. Présentation générale du projet**
 
-**AHALAB Intelligence** est une application web analytique développée en **R et Shiny** dans une interface moderne de type **Power BI**. Elle permet à tout utilisateur — sans écrire une seule ligne de code R — d'importer ses propres jeux de données (**CSV** ou **Excel**), d'évaluer et nettoyer leur qualité, de réaliser des analyses statistiques descriptives et avancées, de produire des visualisations adaptées accompagnées d'interprétations **Explainable AI** (via **Google Gemini**), d'obtenir un accompagnement stratégique via un **Consultant IA**, et de générer automatiquement des rapports professionnels complets en **PDF** et **Word (.docx)**.
+**AHALAB Intelligence** est une application web analytique développée en **R et Shiny** dans une interface web moderne et interactive dédiée à l'analyse statistique. Elle permet à tout utilisateur — sans écrire une seule ligne de code R — d'importer ses propres jeux de données (**CSV** ou **Excel**), d'évaluer et nettoyer leur qualité, de réaliser des analyses statistiques descriptives et avancées, de produire des visualisations adaptées accompagnées d'interprétations **Explainable AI** (via **Google Gemini**), d'obtenir un accompagnement stratégique via un **Consultant IA**, et de générer automatiquement des rapports professionnels complets en **PDF** et **Word (.docx)**.
 
 ---
 
@@ -22,7 +23,7 @@
 | Problème rencontré en analyse de données | Solution apportée par AHALAB Intelligence |
 | --- | --- |
 | **Données brutes imparfaites** (`NULL`, `NA`, `NaN`, chaînes vides, doublons, nombres stockés en texte) faussant les calculs. | Audit automatique (**Data Quality**) dès l'importation, alerte visuelle sur le Dashboard et **nettoyage sécurisé à la demande** avec possibilité de restaurer les données brutes. |
-| **Barrière technique** : besoin de maîtriser R pour explorer un tableau, calculer des indicateurs ou tracer des graphiques. | Interface visuelle intuitive style **Power BI** (barre latérale fixe, cartes KPI, tableaux filtrables) compatible avec n'importe quel fichier CSV/Excel. |
+| **Barrière technique** : besoin de maîtriser R pour explorer un tableau, calculer des indicateurs ou tracer des graphiques. | Interface visuelle intuitive et facile à utiliser (barre latérale fixe, cartes KPI, tableaux filtrables) compatible avec n'importe quel fichier CSV/Excel. |
 | **Graphiques mal configurés** (ex. variable textuelle choisie sur l'axe numérique d'un nuage de points). | **Filtrage intelligent des axes** (`chart_builder.R`) selon le type de chaque colonne et le type de graphique sélectionné. |
 | **Difficulté d'interprétation** des graphiques et recommandations pour un public non spécialiste, et risque d'hallucination IA. | Module **Explainable AI** (`explainable_ai.R`) basé uniquement sur les **statistiques exactes tracées** (jamais sur des données brutes ni des chiffres inventés), distinguant corrélation et causalité. |
 | **Rédaction longue et manuelle** de comptes rendus d'analyse. | Générateur **Automatic Professional Report** exportant en un clic un rapport structuré multi-pages en **PDF** ou **Word (.docx)** modifiable, ainsi que les graphiques PNG et données CSV. |
@@ -71,7 +72,7 @@ L'application démarre volontairement **sans données préchargées** afin de re
 
 ```text
 Shiny_Statistical_Analysis/
-├── shiny_app.R                      # Application Shiny principale (interface Power BI + serveur unifié)
+├── shiny_app.R                      # Application Shiny principale (interface utilisateur + serveur unifié)
 ├── chart_builder.R                  # Moteur graphique, filtrage des axes et extraction de stats exactes
 ├── explainable_ai.R                 # Moteur Explainable AI (Google Gemini + repli statistique local)
 ├── data_quality.R                   # Calcul du score Data Quality, détection anomalies & recommandations
