@@ -17,6 +17,8 @@ library(flextable)
 library(rmarkdown)
 library(knitr)
 
+options(shiny.maxRequestSize = 100 * 1024^2)
+
 source("ai_consultant.R", encoding = "UTF-8")
 source("data_quality.R", encoding = "UTF-8")
 source("chart_builder.R", encoding = "UTF-8")

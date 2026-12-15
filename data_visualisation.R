@@ -41,8 +41,8 @@ data_visualisation_ui <- function(id) {
           } else {
             shiny::div(
               style = "padding-top:25px; color:#1b7f3b; font-weight:600;",
-              shiny::icon("check-circle"),
-              " Cle API Gemini detectee (GEMINI_API_KEY)"
+              shiny::icon("check-circle")
+              
             )
           }
         )
